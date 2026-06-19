@@ -1,0 +1,1121 @@
+<!--
+  ============================================================================
+  GOHEC — Inventory of HE Academic Programs (single embed block, NO iframes)
+  ============================================================================
+
+  WHAT THIS IS
+  This is the HTML/CSS/JS that powers the "Inventory HE academic programs" page:
+  https://highered-change.org/index.php/inventory-he-academic-programs/
+
+  It renders, on the SAME page (no iframes):
+    1. An interactive Leaflet world map with one marker per university.
+    2. A searchable/sortable DataTables table of academic programs.
+
+  DATA SOURCES (produced by the "HE Maps data sync" WordPress plugin):
+    - JSON for the map  : /wp-content/uploads/json_and_csv/he_academic.json
+    - CSV  for the table: /wp-content/uploads/json_and_csv/he_academic.csv
+  Those files are refreshed from Google Sheets via Tools → HE maps data in wp-admin.
+
+  DIFFERENCES vs the research centers embed
+    - The table has a "Description" column with a clamp / "Show more" toggle.
+    - Deep-link filters use ?university=… & ?country=… (research uses ?center=…).
+    - The table min-width is wider (extra column).
+  Otherwise the map + table machinery is intentionally identical.
+
+  HOW TO USE
+  Paste this whole block into a WordPress "Custom HTML" block on the page.
+  External libraries (jQuery, Leaflet, DataTables, PapaParse) load from CDNs and
+  should appear only ONCE per page.
+
+  NOTE ON IDS
+  Element ids reuse the "he-centers-*" prefix on purpose so the shared CSS/JS is
+  identical across both inventory pages.
+-->
+
+<style>
+  /* Base reset: shared font + remove default margins/padding. */
+  * {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+  }
+
+  /* Wrapper for all body text/content of the embed. */
+  .itBody {
+    color: #001e2c;
+    line-height: 1.6;
+    box-sizing: border-box;
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+  }
+
+  .container {
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 0 20px;
+  }
+
+  /* Optional dark page header (kept for reuse; not always rendered). */
+  .site-header {
+    background-color: #001e2c;
+    color: white;
+    padding: 30px 0;
+    border-bottom: 4px solid #ec7c34;
+  }
+
+  .site-title {
+    font-size: 2.5rem;
+    text-align: center;
+    margin-bottom: 10px;
+  }
+
+  .site-description {
+    text-align: center;
+    opacity: 0.9;
+    max-width: 800px;
+    margin: 0 auto;
+  }
+
+  /* Optional tab bar (only used when the tabbed layout is present). */
+  .tabs-container {
+    display: flex;
+    justify-content: center;
+    padding-bottom: 20px;
+  }
+
+  .tab-button {
+    padding: 12px 24px;
+    background-color: #4e7bc7;
+    color: white;
+    border: none;
+    margin: 0 10px;
+    cursor: pointer;
+    font-weight: bold;
+    border-radius: 5px;
+    transition: all 0.3s ease;
+  }
+
+  .tab-button.active {
+    background-color: #ec7c34;
+    transform: translateY(-5px);
+  }
+
+  .tab-button:hover {
+    opacity: 0.9;
+  }
+
+  .content-area {
+    padding: 40px 0;
+  }
+
+  /* Tab panels: hidden unless marked active. */
+  .panel-content {
+    display: none;
+    margin: 0 14px;
+  }
+
+  .panel-content.active {
+    display: block;
+  }
+
+  .section-heading {
+    color: #4e7bc7;
+    margin-bottom: 20px;
+    border-bottom: 2px solid #ec7c34;
+    padding-bottom: 10px;
+    font-size: 2rem;
+  }
+
+  .content-paragraph {
+    margin-bottom: 20px;
+  }
+
+  .content-link {
+    color: #4e7bc7;
+    text-decoration: none;
+  }
+
+  .content-link:hover {
+    text-decoration: underline;
+    color: #ec7c34;
+  }
+
+  /* White "cards" that hold the map and the table. */
+  .map-container,
+  .table-container {
+    background-color: white;
+    padding: 20px;
+    border-radius: 8px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+    margin-bottom: 30px;
+  }
+
+  /* The Leaflet map mount point (named *-iframe for legacy reasons; it is a div). */
+  .map-iframe {
+    width: 100%;
+    height: 600px;
+    border: 2px solid white;
+    border-radius: 5px;
+  }
+
+  .table-iframe {
+    width: 100%;
+    border: none;
+  }
+
+  /* "Add / edit a program" call-to-action box. */
+  .cta-section {
+    background-color: #4e7bc7;
+    padding: 30px;
+    border-radius: 8px;
+    margin-top: 40px;
+    color: white;
+    text-align: center;
+  }
+
+  .cta-heading {
+    margin-bottom: 15px;
+    color: white;
+  }
+
+  .cta-button {
+    display: inline-block;
+    background-color: #ec7c34;
+    text-decoration: none;
+    color: white;
+    padding: 12px 24px;
+    border-radius: 5px;
+    font-weight: bold;
+    margin-top: 15px;
+    transition: all 0.3s ease;
+  }
+
+  .cta-button:hover {
+    transform: translateY(-3px);
+    box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+    text-decoration: none;
+    color: white;
+  }
+
+  .text-highlight {
+    color: #ec7c34;
+    font-weight: bold;
+  }
+
+  .itBody p {
+    margin: 10px 0;
+  }
+
+  /* Inline links inside paragraphs (WordPress theme override). */
+  p a:where(:not(.wp-element-button)) {
+    color: blue;
+    font-weight: 500;
+  }
+
+  /* ---- DataTables look & feel ---- */
+  table.dataTable thead {
+    background-color: #4193cf;
+    color: white;
+  }
+
+  table.dataTable tbody tr:nth-child(even) {
+    background-color: #f2f2f2;
+  }
+
+  table.dataTable tbody tr:hover {
+    background-color: #ddd;
+  }
+
+  table.dataTable {
+    border-collapse: collapse;
+    width: 100%;
+  }
+
+  table.dataTable th,
+  table.dataTable td {
+    padding: 8px 12px;
+    text-align: left;
+    border: 1px solid #ddd;
+  }
+
+  .dataTables_length,
+  .dataTables_filter {
+    margin-bottom: 15px;
+  }
+
+  /* Per-column filter inputs live in the SECOND header row. */
+  #he-centers-table thead tr:nth-child(2) th input {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 4px;
+    border: 1px solid #ccc;
+    min-width: 140px;
+  }
+
+  /* Row above the table holding the heading + "Clear filters" button. */
+  .table-header-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 12px;
+    flex-wrap: wrap;
+  }
+
+  /* "Clear filters" button: hidden until at least one filter is active. */
+  .clear-filters-btn {
+    display: none;
+    background-color: #ec7c34;
+    color: white;
+    border: none;
+    border-radius: 5px;
+    padding: 10px 14px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: opacity 0.2s ease, transform 0.2s ease;
+  }
+
+  .clear-filters-btn.is-visible {
+    display: inline-block;
+  }
+
+  .clear-filters-btn:hover {
+    opacity: 0.92;
+    transform: translateY(-1px);
+  }
+
+  /* ===== Mobile-friendly horizontal scroll wrapper for the table ===== */
+  .table-scroll {
+    width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* Wider min-width than research page because of the extra Description column. */
+  #he-centers-table {
+    width: 100% !important;
+    min-width: 1100px;
+  }
+
+  /* Force all table links to render blue regardless of theme styles. */
+  #he-centers-table a,
+  #he-centers-table a:visited {
+    color: #1a73e8 !important;
+    font-weight: 500;
+    text-decoration: none;
+  }
+
+  #he-centers-table a:hover {
+    text-decoration: underline;
+  }
+
+  /* The Website column shows a "Website" link but stores the raw URL in a hidden
+     span so DataTables search still matches against the full URL text. */
+  .table-search-hidden {
+    display: none;
+  }
+
+  /* ---- Description column: clamp to 3 lines with an expand/collapse toggle ---- */
+  #he-centers-table td.desc-cell {
+    white-space: normal !important;
+    min-width: 320px;
+    vertical-align: top;
+  }
+
+  .desc-wrap {
+    white-space: normal;
+  }
+
+  /* Collapsed state: show only 3 lines (CSS line clamp). */
+  .desc-text {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
+    line-height: 1.45;
+    max-height: calc(1.45em * 3);
+    word-break: break-word;
+  }
+
+  /* Expanded state: show the full description. */
+  .desc-wrap.expanded .desc-text {
+    display: block;
+    -webkit-line-clamp: unset;
+    max-height: none;
+    overflow: visible;
+  }
+
+  /* "Show more / Show less" toggle link. */
+  .desc-toggle {
+    display: inline-block;
+    margin-top: 6px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: #1a73e8;
+    cursor: pointer;
+    font-weight: 500;
+    text-decoration: none;
+  }
+
+  .desc-toggle:hover {
+    text-decoration: underline;
+  }
+
+  /* Hide the toggle when the text is short enough to need no clamping. */
+  .desc-toggle.is-hidden {
+    display: none;
+  }
+
+  /* WordPress theme spacing tweaks (site-specific). */
+  .has-text-align-center.wp-block-post-title.has-x-large-font-size {
+    margin-top: 30px !important;
+  }
+
+  .wp-block-group.has-global-padding.is-layout-constrained.wp-container-core-group-is-layout-5da90744.wp-block-group-is-layout-constrained {
+    margin-top: 30px !important;
+  }
+
+  /* ---- Responsive adjustments for phones/tablets ---- */
+  @media (max-width: 768px) {
+    .site-title {
+      font-size: 2rem;
+    }
+
+    .tabs-container {
+      flex-direction: column;
+      align-items: center;
+    }
+
+    .tab-button {
+      margin: 5px 0;
+      width: 80%;
+    }
+
+    .map-iframe {
+      height: 400px;
+    }
+
+    .table-container {
+      padding: 12px;
+    }
+
+    table.dataTable th,
+    table.dataTable td {
+      padding: 6px 10px;
+      font-size: 14px;
+      white-space: nowrap;
+    }
+
+    /* Keep description readable (wrapping) even on small screens. */
+    #he-centers-table td.desc-cell {
+      white-space: normal !important;
+      min-width: 260px;
+    }
+  }
+</style>
+
+<!-- Third-party libraries (load once per page): Leaflet (map), DataTables (table),
+     jQuery (DataTables dependency), PapaParse (CSV parser). -->
+<link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css" />
+<link rel="stylesheet" href="https://cdn.datatables.net/1.11.5/css/jquery.dataTables.min.css" />
+
+<script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+<script src="https://cdn.datatables.net/1.11.5/js/jquery.dataTables.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.3.2/papaparse.min.js"></script>
+
+<main class="itBody">
+  <!-- Static intro copy. Safe to edit text; mirrors the live page content. -->
+  <p>In 2000, the <a href="http://www.bc.edu/cihe" target="_blank">Center for International Higher Education</a> at Boston College, under the leadership of Philip G. Altbach, completed the first global inventory of higher education centers and programs around the world (Altbach &amp; Engberg, 2000). The CIHE inventory was updated in 2006 (Altbach et. al. 2006) and again in 2013 (Rumbley et al, 2014), the latter also including a partial inventory of journals publishing on issues related to higher education around the world. In 2024 and 2025, GOHEC worked with CIHE to revitalize the inventory project. The resulting Beta version, available here, is therefore the most current comprehensive global “inventory” of higher education research centers and degree-granting academic programs focused on higher education.</p>
+
+  <p>The Inventory of Academic Programs provides valuable insights into the global landscape of higher education capacity building, highlighting key trends and issues that shape the scholarly field of higher education worldwide. The accompanying map not only captures a “snapshot” of higher education academic programs but also serves as an exceptional resource to enhance communication and collaboration within the higher education research community.</p>
+
+  <p>The version of the inventory of 2026 was developed by a team that included: <i>Prof.A.Pausits, Prof. I.Frumin, Dr. A.Vorochkov, O. Mostafa</i>.</p>
+
+  <!-- NOTE: the two links below were malformed in the original source
+       (missing href= attribute). They are fixed here. -->
+  <p>Please cite as: Pausits, A., Frumin, I., Vorochkov, A., & Mostafa, O. (2026). Inventory of Higher Education  Academic Programs [Data set]. DOOR, Universität für Weiterbildung Krems. <a href="https://doi.org/10.48341/0n4d-g853" target="_blank" rel="noopener">https://doi.org/10.48341/0n4d-g853</a>
+  Licence: <a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener">CC BY-NC 4.0 International</a></p>
+
+  <p>If you would like more information about our data collection methodology, please <a href="https://docs.google.com/document/d/1f9RM97nWEe3qmSdtsxRWV7QQIwxUTjcASIIWwrjktrQ/edit?usp=sharing" target="_blank">click here</a>.</p>
+
+  <p>If you have additional information, corrections, or know of any degree program in the field of higher education not yet listed, please kindly fill out the form linked below. You can contact us via email: <a href="mailto:inventory.gohec@donau-uni.ac.at">inventory.gohec@donau-uni.ac.at</a></p>
+
+  <p><a href="https://docs.google.com/spreadsheets/d/1JMrimCnvOy5sZruM1J-Qu0S1QyrMSzYSdfg4Ki-IqoA" target="_blank" rel="noopener">Download Excel data</a></p>
+  <br>
+
+  <!-- Map card: JS mounts the Leaflet map into #he-centers-map. -->
+  <div class="map-container">
+    <h3>Interactive Map of academic programs</h3>
+    <div id="he-centers-map" class="map-iframe"></div>
+  </div>
+
+  <!-- Table card: heading + clear-filters button, then the DataTables table. -->
+  <div class="table-container">
+    <div class="table-header-row">
+      <h3>Table of academic programs</h3>
+      <button type="button" id="clear-he-filters" class="clear-filters-btn">Clear filters</button>
+    </div>
+
+    <div class="table-scroll">
+      <!-- Two header rows: row 1 = column titles, row 2 = per-column filter inputs.
+           Row order must match the CSV columns handled in initCentersTable(). -->
+      <table id="he-centers-table" class="display" style="width:100%">
+        <thead>
+          <tr>
+            <th>Program</th>
+            <th>University</th>
+            <th>Country</th>
+            <th>Website</th>
+            <th>Level</th>
+            <th>Description</th>
+          </tr>
+          <tr>
+            <th><input type="text" placeholder="Filter Program" /></th>
+            <th><input type="text" placeholder="Filter University" /></th>
+            <th><input type="text" placeholder="Filter Country" /></th>
+            <th><input type="text" placeholder="Filter Website" /></th>
+            <th><input type="text" placeholder="Filter Level" /></th>
+            <th><input type="text" placeholder="Filter Description" /></th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Call to action: submit a missing/updated program via the external form. -->
+  <div class="cta-section">
+    <h3 class="cta-heading">Missing or Editing an academic program?</h3>
+    <p>Help us keep the map complete. If your academic program isn't listed or you'd like to update its information, please fill out the form below.</p>
+    <a href="https://forms.office.com/Pages/ResponsePage.aspx?id=v3HXst56qUWhtClAjz3C5j66EepJPWVHnbXY_51bLcxURUhUVzFPRlk5TFczWTBWSVlNSkZWUFQ3Ry4u" class="cta-button" target="_blank" rel="noopener">Add academic program</a>
+  </div>
+
+  <!-- Optional panels used only if the tabbed layout (centers/programs) is enabled. -->
+  <div id="centers-panel" class="panel-content active"></div>
+  <div id="programs-panel" class="panel-content"></div>
+</main>
+
+<script>
+/*
+  All logic runs inside an IIFE to avoid polluting the global scope.
+  High-level flow:
+    boot() → build map + load JSON markers, build table from CSV, wire up filters.
+  Deep-linking: ?university=…&country=… in the URL pre-applies table filters and the
+  same filters can be triggered by clicking marker popup links.
+
+  Extra vs research page: a "Description" column rendered with a 3-line clamp and a
+  "Show more / Show less" toggle (see refreshDescriptionToggles()).
+*/
+(function () {
+  // Data files written by the WordPress plugin (cache-busted with ?v=timestamp).
+  const JSON_URL = '/wp-content/uploads/json_and_csv/he_academic.json';
+  const CSV_URL = '/wp-content/uploads/json_and_csv/he_academic.csv';
+
+  // Escape text before inserting it into HTML (prevents XSS / broken markup).
+  function escapeHtml(value) {
+    return String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#039;');
+  }
+
+  // Escape text, then convert newlines to <br> (used for the Description cell).
+  function formatTextWithBreaks(value) {
+    return escapeHtml(value).replace(/\r?\n/g, '<br>');
+  }
+
+  // Return a URL only if it is a valid http(s) link; otherwise return '' (drop it).
+  function safeUrl(url) {
+    const value = String(url ?? '').trim();
+    if (!value) return '';
+
+    try {
+      const parsed = new URL(value, window.location.origin);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        return parsed.href;
+      }
+    } catch (e) {}
+
+    return '';
+  }
+
+  // Allow only a small whitelist of tags inside map popups; strip everything else.
+  function sanitizePopupHtml(html) {
+    const template = document.createElement('template');
+    template.innerHTML = String(html ?? '');
+
+    const allowedTags = new Set(['BR', 'B', 'STRONG', 'I', 'EM', 'U', 'A', 'P', 'UL', 'OL', 'LI']);
+    const elements = Array.from(template.content.querySelectorAll('*'));
+
+    elements.forEach(function (el) {
+      // Replace any non-whitelisted element with its plain text content.
+      if (!allowedTags.has(el.tagName)) {
+        el.replaceWith(document.createTextNode(el.textContent || ''));
+        return;
+      }
+
+      // Strip all attributes except safe ones on <a>.
+      const attrs = Array.from(el.attributes);
+      attrs.forEach(function (attr) {
+        const attrName = attr.name.toLowerCase();
+
+        if (el.tagName === 'A' && (attrName === 'href' || attrName === 'target' || attrName === 'rel')) {
+          return;
+        }
+
+        el.removeAttribute(attr.name);
+      });
+
+      // Force links to be safe external links only.
+      if (el.tagName === 'A') {
+        const href = el.getAttribute('href') || '';
+        if (!/^https?:\/\//i.test(href) && !/^mailto:/i.test(href)) {
+          el.removeAttribute('href');
+        }
+        el.setAttribute('target', '_blank');
+        el.setAttribute('rel', 'noopener');
+      }
+    });
+
+    return template.innerHTML;
+  }
+
+  // Recompute which Description cells need a "Show more" toggle.
+  // A toggle is shown only when the (collapsed) text actually overflows 3 lines.
+  // Called after table draws/redraws and on resize because clamp height changes.
+  function refreshDescriptionToggles(scope) {
+    const $root = scope ? jQuery(scope) : jQuery(document);
+
+    $root.find('.desc-wrap').each(function () {
+      const wrap = this;
+      const textEl = wrap.querySelector('.desc-text');
+      const btn = wrap.querySelector('.desc-toggle');
+
+      if (!textEl || !btn) return;
+
+      // Temporarily collapse to measure overflow accurately.
+      const wasExpanded = wrap.classList.contains('expanded');
+      if (wasExpanded) wrap.classList.remove('expanded');
+
+      const needsToggle = textEl.scrollHeight > textEl.clientHeight + 2;
+
+      if (!needsToggle) {
+        // Short text: hide the toggle entirely.
+        btn.classList.add('is-hidden');
+        btn.textContent = 'Show more';
+        wrap.classList.remove('expanded');
+      } else {
+        // Long text: show toggle and restore previous expanded/collapsed state.
+        btn.classList.remove('is-hidden');
+        btn.textContent = wasExpanded ? 'Show less' : 'Show more';
+        if (wasExpanded) wrap.classList.add('expanded');
+      }
+    });
+  }
+
+  // The per-column filter <input> elements (second <thead> row).
+  function getFilterInputs($table) {
+    return $table.find('thead tr:nth-child(2) th input');
+  }
+
+  // Normalize a pathname for comparison (strip trailing slashes).
+  function normalizePath(path) {
+    return String(path || '').replace(/\/+$/, '') || '/';
+  }
+
+  // Read deep-link filter values from a URL: ?university=… and ?country=…
+  function getUrlFilterValues(urlLike) {
+    const url = urlLike instanceof URL ? urlLike : new URL(urlLike, window.location.href);
+    return {
+      university: (url.searchParams.get('university') || '').trim(),
+      country: (url.searchParams.get('country') || '').trim()
+    };
+  }
+
+  // True if any column filter currently has text.
+  function hasAnyActiveFilters($table) {
+    let active = false;
+    getFilterInputs($table).each(function () {
+      if (String(this.value || '').trim() !== '') {
+        active = true;
+        return false; // break out of jQuery .each
+      }
+    });
+    return active;
+  }
+
+  // Show/hide the "Clear filters" button based on current filter state.
+  function updateClearFiltersButton($table) {
+    const btn = document.getElementById('clear-he-filters');
+    if (!btn) return;
+
+    if (hasAnyActiveFilters($table)) {
+      btn.classList.add('is-visible');
+    } else {
+      btn.classList.remove('is-visible');
+    }
+  }
+
+  // Smoothly scroll the table into view (used after applying a deep-link filter).
+  function scrollToTable() {
+    const target = document.getElementById('he-centers-table');
+    if (!target) return;
+
+    target.scrollIntoView({
+      behavior: 'smooth',
+      block: 'start'
+    });
+  }
+
+  // Keep the URL in sync with the "university" (col 1) and "country" (col 2) filters,
+  // so the current view can be bookmarked / shared / navigated back to.
+  function syncUrlWithUniversityCountry($table, historyMode) {
+    const mode = historyMode || 'replace';
+    const $inputs = getFilterInputs($table);
+
+    const university = ($inputs.eq(1).val() || '').trim();
+    const country = ($inputs.eq(2).val() || '').trim();
+
+    const url = new URL(window.location.href);
+
+    if (university) {
+      url.searchParams.set('university', university);
+    } else {
+      url.searchParams.delete('university');
+    }
+
+    if (country) {
+      url.searchParams.set('country', country);
+    } else {
+      url.searchParams.delete('country');
+    }
+
+    // Anchor to the table so a shared link jumps straight to it.
+    if (university || country) {
+      url.hash = 'he-centers-table';
+    } else {
+      url.hash = '';
+    }
+
+    if (mode === 'push') {
+      window.history.pushState({}, '', url.toString());
+    } else {
+      window.history.replaceState({}, '', url.toString());
+    }
+  }
+
+  // Reset every column filter and the global search, then refresh URL + button + toggles.
+  function clearAllTableFilters(dt, $table, historyMode) {
+    const $inputs = getFilterInputs($table);
+
+    $inputs.each(function () {
+      this.value = '';
+    });
+
+    dt.search('');
+    dt.columns().search('');
+    dt.draw();
+
+    syncUrlWithUniversityCountry($table, historyMode || 'replace');
+    updateClearFiltersButton($table);
+    refreshDescriptionToggles($table);
+  }
+
+  // Apply specific university/country filter values to the table (used by deep links).
+  function applyUniversityCountryFilters(dt, $table, filters, options) {
+    const opts = options || {};
+    const $inputs = getFilterInputs($table);
+
+    const university = String(filters.university || '').trim();
+    const country = String(filters.country || '').trim();
+
+    // Start from a clean slate.
+    dt.search('');
+    dt.columns().search('');
+
+    $inputs.each(function () {
+      this.value = '';
+    });
+
+    if (university) {
+      $inputs.eq(1).val(university);
+      dt.column(1).search(university);
+    }
+
+    if (country) {
+      $inputs.eq(2).val(country);
+      dt.column(2).search(country);
+    }
+
+    dt.draw();
+
+    if (opts.updateUrl !== false) {
+      syncUrlWithUniversityCountry($table, opts.historyMode || 'replace');
+    }
+
+    updateClearFiltersButton($table);
+    refreshDescriptionToggles($table);
+
+    if (opts.scrollToTable) {
+      setTimeout(scrollToTable, 60);
+    }
+  }
+
+  // On first load, apply any filters already present in the page URL.
+  function applyFiltersFromCurrentUrl(dt, $table, options) {
+    const filters = getUrlFilterValues(window.location.href);
+
+    if (!filters.university && !filters.country) {
+      updateClearFiltersButton($table);
+      return;
+    }
+
+    applyUniversityCountryFilters(dt, $table, filters, {
+      updateUrl: false, // URL already reflects these values
+      scrollToTable: !!(options && options.scrollToTable)
+    });
+  }
+
+  // Intercept clicks on same-page deep links (e.g. marker popups, related links)
+  // and apply them as table filters instead of doing a full page reload.
+  function installFilterLinksHandler(dt, $table) {
+    if (window.heFilterLinksHandlerInstalled) return; // install only once
+    window.heFilterLinksHandlerInstalled = true;
+
+    document.addEventListener('click', function (event) {
+      const link = event.target.closest('a[href]');
+      if (!link) return;
+
+      const href = link.getAttribute('href');
+      if (!href || href.startsWith('javascript:')) return;
+
+      let url;
+      try {
+        url = new URL(href, window.location.href);
+      } catch (e) {
+        return;
+      }
+
+      const sameOrigin = url.origin === window.location.origin;
+      const samePath = normalizePath(url.pathname) === normalizePath(window.location.pathname);
+      const filters = getUrlFilterValues(url);
+
+      // Only hijack links that point to THIS page and carry filter params.
+      if (!sameOrigin || !samePath) return;
+      if (!filters.university && !filters.country) return;
+
+      event.preventDefault();
+      window.history.pushState({}, '', url.toString());
+
+      applyUniversityCountryFilters(dt, $table, filters, {
+        updateUrl: false,
+        scrollToTable: true
+      });
+    });
+
+    // Support browser back/forward between filtered states.
+    window.addEventListener('popstate', function () {
+      const filters = getUrlFilterValues(window.location.href);
+
+      if (!filters.university && !filters.country) {
+        clearAllTableFilters(dt, $table, 'replace');
+        return;
+      }
+
+      applyUniversityCountryFilters(dt, $table, filters, {
+        updateUrl: false,
+        scrollToTable: false
+      });
+    });
+  }
+
+  // Some WordPress themes wrap content in .wp-block-cover; unwrap so layout is clean.
+  function unwrapWpBlockCover() {
+    document.querySelectorAll('.wp-block-cover').forEach(function (cover) {
+      while (cover.firstChild) {
+        cover.parentNode.insertBefore(cover.firstChild, cover);
+      }
+      cover.remove();
+    });
+  }
+
+  // Optional tab wiring: only activates if both tabs and both panels exist.
+  function initTabsIfPresent() {
+    const centersTab = document.getElementById('centers-tab');
+    const programsTab = document.getElementById('programs-tab');
+    const centersPanel = document.getElementById('centers-panel');
+    const programsPanel = document.getElementById('programs-panel');
+
+    if (!centersTab || !programsTab || !centersPanel || !programsPanel) return;
+
+    centersTab.addEventListener('click', function () {
+      centersPanel.classList.add('active');
+      programsPanel.classList.remove('active');
+      centersTab.classList.add('active');
+      programsTab.classList.remove('active');
+      invalidateMapSizeSoon();
+      initCentersTable();
+    });
+
+    programsTab.addEventListener('click', function () {
+      centersPanel.classList.remove('active');
+      programsPanel.classList.add('active');
+      centersTab.classList.remove('active');
+      programsTab.classList.add('active');
+    });
+  }
+
+  // Create the Leaflet map once and cache it on window.heCentersMap.
+  function initCentersMap() {
+    if (window.heCentersMap) return window.heCentersMap; // already created
+
+    const el = document.getElementById('he-centers-map');
+    if (!el || typeof L === 'undefined') return null;
+
+    // World view, locked to a single world copy (no infinite horizontal wrap).
+    const map = L.map(el, {
+      worldCopyJump: false,
+      maxBounds: [[-85, -180], [85, 180]],
+      maxBoundsViscosity: 1.0
+    }).setView([20, 0], 2);
+
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '© OpenStreetMap contributors',
+      noWrap: true,
+      bounds: [[-85, -180], [85, 180]]
+    }).addTo(map);
+
+    // All markers live in a single layer group for easy clearing/reloading.
+    window.heCentersMarkers = L.layerGroup().addTo(map);
+
+    // Keep the user inside the allowed bounds while dragging.
+    map.on('drag', function () {
+      map.panInsideBounds(map.options.maxBounds, { animate: false });
+    });
+
+    window.heCentersMap = map;
+    return map;
+  }
+
+  // Fetch the JSON (universities) and add one marker per university with a popup.
+  function loadCentersMarkers() {
+    const map = initCentersMap();
+    if (!map) return;
+
+    if (window.heCentersMarkers) {
+      window.heCentersMarkers.clearLayers(); // avoid duplicate markers on reload
+    }
+
+    fetch(JSON_URL + '?v=' + Date.now())
+      .then(function (r) {
+        if (!r.ok) throw new Error(r.statusText);
+        return r.json();
+      })
+      .then(function (data) {
+        if (!Array.isArray(data) || !data.length) return;
+
+        data.forEach(function (u) {
+          const lat = Number(u.lat);
+          const lon = Number(u.lon);
+
+          // Skip rows without valid coordinates.
+          if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+
+          const rawName = String(u.name || 'Unnamed').trim();
+          const safeName = sanitizePopupHtml(rawName);
+          const descr = sanitizePopupHtml(u.description || '');
+
+          // Bold the title if the source did not already include <b>/<strong>.
+          const titleHtml = /<(b|strong)\b/i.test(safeName)
+            ? safeName
+            : '<strong>' + safeName + '</strong>';
+
+          const popupHtml = titleHtml + (descr ? '<br>' + descr : '');
+
+          L.marker([lat, lon])
+            .bindPopup(popupHtml)
+            .addTo(window.heCentersMarkers);
+        });
+      })
+      .catch(function (err) {
+        console.error('JSON load error:', err);
+      });
+  }
+
+  // Leaflet needs a size recalculation when its container becomes visible/resizes.
+  function invalidateMapSizeSoon() {
+    if (!window.heCentersMap) return;
+    setTimeout(function () {
+      window.heCentersMap.invalidateSize();
+    }, 150);
+  }
+
+  // Build (or refresh) the DataTables table from the CSV file.
+  function initCentersTable() {
+    if (!window.jQuery || !jQuery.fn.dataTable || typeof Papa === 'undefined') return;
+
+    const $table = jQuery('#he-centers-table');
+    if (!$table.length) return;
+
+    // If already initialized, just re-adjust columns + toggles and exit.
+    if (jQuery.fn.dataTable.isDataTable('#he-centers-table')) {
+      const dtExisting = $table.DataTable();
+      setTimeout(function () {
+        dtExisting.columns.adjust().draw(false);
+        refreshDescriptionToggles($table);
+        updateClearFiltersButton($table);
+      }, 0);
+      return;
+    }
+
+    // Stream + parse the CSV (header row becomes object keys).
+    Papa.parse(CSV_URL + '?v=' + Date.now(), {
+      download: true,
+      header: true,
+      skipEmptyLines: true,
+      complete: function (results) {
+        const data = Array.isArray(results.data) ? results.data : [];
+        let rowsHtml = '';
+
+        // Build table rows. Column keys must match the CSV headers exactly.
+        data.forEach(function (row) {
+          const program = row['Program'] || '';
+          // Skip rows with no program name (e.g. trailing blank lines).
+          if (String(program).trim() === '') return;
+
+          const university = row['University'] || '';
+          const country = row['Country'] || '';
+          const website = row['Website'] || '';
+          const level = row['Level'] || '';
+          const description = row['Description'] || '';
+
+          // Website cell: visible "Website" link + hidden full URL for searching.
+          const safeWebsite = safeUrl(website);
+          const websiteCell = safeWebsite
+            ? '<span class="table-search-hidden">' + escapeHtml(website) + '</span><a href="' + escapeHtml(safeWebsite) + '" target="_blank" rel="noopener">Website</a>'
+            : '';
+
+          // Description cell: clamped text + a toggle (shown only if it overflows).
+          const descriptionCell =
+            '<div class="desc-wrap">' +
+              '<div class="desc-text">' + formatTextWithBreaks(description) + '</div>' +
+              '<button type="button" class="desc-toggle is-hidden">Show more</button>' +
+            '</div>';
+
+          rowsHtml +=
+            '<tr>' +
+              '<td>' + escapeHtml(program) + '</td>' +
+              '<td>' + escapeHtml(university) + '</td>' +
+              '<td>' + escapeHtml(country) + '</td>' +
+              '<td>' + websiteCell + '</td>' +
+              '<td>' + escapeHtml(level) + '</td>' +
+              '<td class="desc-cell">' + descriptionCell + '</td>' +
+            '</tr>';
+        });
+
+        $table.find('tbody').html(rowsHtml);
+
+        // Initialize DataTables. orderCellsTop keeps sorting on the title row
+        // while the second header row is used for filter inputs.
+        const dt = $table.DataTable({
+          autoWidth: false,
+          paging: true,
+          searching: true,
+          ordering: true,
+          info: true,
+          orderCellsTop: true,
+          order: [[2, 'asc'], [0, 'asc']], // sort by Country, then Program
+          pageLength: 50,
+          lengthMenu: [[10, 25, 50, 100, -1], [10, 25, 50, 100, 'All']]
+        });
+
+        // Wire each per-column filter input to that column's search.
+        $table.find('thead tr:nth-child(2) th input').each(function (colIndex) {
+          jQuery(this).on('input keyup change', function (e) {
+            e.stopPropagation(); // don't let typing trigger column sorting
+            dt.column(colIndex).search(this.value).draw();
+            syncUrlWithUniversityCountry($table, 'replace');
+            updateClearFiltersButton($table);
+          });
+        });
+
+        // Expand/collapse a single Description cell on toggle click (delegated).
+        $table
+          .off('click.descToggle', '.desc-toggle')
+          .on('click.descToggle', '.desc-toggle', function (e) {
+            e.preventDefault();
+
+            const $btn = jQuery(this);
+            const $wrap = $btn.closest('.desc-wrap');
+
+            $wrap.toggleClass('expanded');
+            $btn.text($wrap.hasClass('expanded') ? 'Show less' : 'Show more');
+          });
+
+        // "Clear filters" button.
+        jQuery('#clear-he-filters')
+          .off('click')
+          .on('click', function () {
+            clearAllTableFilters(dt, $table, 'replace');
+          });
+
+        // Enable deep-linking + apply any filters from the current URL.
+        installFilterLinksHandler(dt, $table);
+        applyFiltersFromCurrentUrl(dt, $table, { scrollToTable: true });
+
+        // Initial toggle calculation.
+        refreshDescriptionToggles($table);
+
+        // After every redraw (paging/sort/filter): recompute toggles + button.
+        dt.on('draw', function () {
+          refreshDescriptionToggles($table);
+          updateClearFiltersButton($table);
+        });
+
+        // Final width adjustment once layout has settled.
+        setTimeout(function () {
+          dt.columns.adjust().draw(false);
+          refreshDescriptionToggles($table);
+          updateClearFiltersButton($table);
+        }, 0);
+      },
+      error: function (err) {
+        console.error('CSV parse error:', err);
+      }
+    });
+  }
+
+  // Entry point: run everything in order.
+  function boot() {
+    unwrapWpBlockCover();
+    initTabsIfPresent();
+    loadCentersMarkers();
+    initCentersTable();
+    invalidateMapSizeSoon();
+  }
+
+  // Run boot() after the DOM is ready (or immediately if it already is).
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot, { once: true });
+  } else {
+    boot();
+  }
+
+  // On resize, re-adjust table column widths, description toggles, and map size.
+  window.addEventListener('resize', function () {
+    if (!window.jQuery) return;
+
+    if (jQuery.fn.dataTable.isDataTable('#he-centers-table')) {
+      const dt = jQuery('#he-centers-table').DataTable();
+      dt.columns.adjust().draw(false);
+    }
+
+    refreshDescriptionToggles(jQuery('#he-centers-table'));
+    invalidateMapSizeSoon();
+  });
+})();
+</script>
