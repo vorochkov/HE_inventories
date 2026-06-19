@@ -7,8 +7,8 @@ WordPress plugin that pulls data from public Google Sheets and writes JSON/CSV f
 **Output directory:** `wp-content/uploads/json_and_csv/`
 
 > Related documentation:
-> - Non-technical data update steps (start here for editors) → [`docs/DATA-UPDATE-GUIDE.md`](docs/DATA-UPDATE-GUIDE.md)
-> - Website pages that render the maps/tables → [`docs/FRONTEND.md`](docs/FRONTEND.md)
+> - Non-technical data update steps (start here for editors) → [`DATA-UPDATE-GUIDE.md`](DATA-UPDATE-GUIDE.md)
+> - Website pages that render the maps/tables → [`FRONTEND.md`](FRONTEND.md)
 > - Frontend embed source → `frontend-embeds/he-research-centers.html`, `frontend-embeds/he-academic-programs.html`
 
 ---
